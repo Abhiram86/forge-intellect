@@ -1,0 +1,13 @@
+{
+  "schema_version": "1.0",
+  "candidate_name": "Alla Abhiram",
+  "dataset": "practice_tickets.json",
+  "n_tickets": 20,
+  "metrics": {
+    "solvability_accuracy": 1.0,
+    "clarity_f1": 0.9231,
+    "technical_routing_f1": 1.0,
+    "citation_hit_rate": 0.9333,
+    "avg_cost_usd_per_ticket": 0.0017
+  }
+}
