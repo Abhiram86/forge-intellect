@@ -8,7 +8,7 @@ retrieval: "BM25 + vector search (cosine similarity) over numpy binary files"
 storage: ["numpy binary files"]
 extensions_built: ["smarter_retrieval", "safety", "cost_speed"]
 avg_cost_usd_per_ticket: 0.0017
-p95_latency_seconds: 0.0
+p95_latency_seconds: 22.83
 ---
 
 # Report
@@ -62,12 +62,21 @@ flowchart TD
         end
 ```
 
+Following T-20003 from `practice_tickets.json`:
+1. `sanitize_ticket` wraps the untrusted text and pulls out error codes and config keys.
+2. Stage A (`pplx-decider-v1.3`) returns solvable=true, is_clear=true, module=sales.
+3. Hybrid retrieval returns T-10043 (0.6644), T-10038 (0.2445) and MOD-SALES (0.2399); only T-10043 passes the 0.38 citation threshold.
+4. Stage B returns requires_technical_team=true (0.9998) and kb_answers_ticket=true (0.9841).
+5. Groq (`qwen3.8-27b`, effort=low) writes a neutral client summary and puts the DB/patch steps only in `technical_solution`, citing T-10043.
+6. Guardrails keep the citation because the ID exists in the KB, scrub internal names from the public summary, and set confidence=0.7747 (13.7s, $0.00365).
+
+Why: the second decider runs only after retrieval, so out-of-scope tickets skip retrieval and the technical decision.
+
 ## 3. How it decides
 
 - for R1, R2 and R4 -> all goes under decision model to decide with forced schema
   code in `solution/clients.py` and `solution/pipeline.py`
-- for R5 -> a seperate view step that checks role and tagged dev before making into json, the technical key is not shown before output
-  code in `solution/pipeline.py`
+- for R5 -> a seperate view step checks role and assigned developer before writing JSON. `render_ticket_view` in `solution/__main__.py` drops `technical_solution` and citation quotes for every role except the assigned developer. `process_ticket` in `solution/pipeline.py` only builds `technical_solution` when `requires_technical_team` is true, and `scrub_leaks` removes internal names from the public summary, so the fix never goes into `solution`
 
 ## 4. Finding the right sources
 
@@ -90,9 +99,14 @@ Instead of a standalone in-memory vector db I used a numpy binary to store the v
 | citation_hit_rate | 0.9333 |
 | avg_cost_usd_per_ticket | 0.0017 |
 
+Three tickets that were wrong or nearly wrong:
+- T-20017: predicted `is_clear=false` but gold is true. It is a new feature request, and the clarity check still asked for scoping details even though the ticket was already routed to a person. Fix: skip the clarity judgement when `solvable_by_ai` is false.
+- T-20008: routing was correct but it returned no citations. MOD-SALES scored 0.6102, but `kb_answers_ticket` was 0.0167, so the source was dropped. Fix: allow a module-note citation when the module is confident and the top note matches.
+- T-20005: all labels were correct but confidence was only 0.4769 because retrieval confidence was 0.4375. The answer was right but the system was not sure; better calibration would raise it.
+
 ## 7. Limitations and next steps
 
-- Fails one query
+- Fails one query and p95 latency is 22.8 secs due to free tier caps
 - Since I used all free tier models the output cap is heavily reduced (which spikes the latency)
 - also the thinking ability is reduced so less output tokens which also might make the model dumber
 - no complex retrieval system has been added, so complex sentences that are similar may not be retrieved
